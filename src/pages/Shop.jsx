@@ -1,16 +1,17 @@
 import { useState, useEffect } from 'react'
 import { Heart, Eye, SlidersHorizontal, X, Search } from 'lucide-react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import Navbar from '../components/Navbar'
 import Footer from '../components/Footer'
 import useCartStore from '../store/cartStore'
 import { fetchProducts } from '../api/productApi'
+import { TAB_CATEGORIES } from '../constants/categories'
 import SEO from '../components/SEO'
 import useAuthStore from '../store/authStore'
 import useWishlistStore from '../store/wishlistStore'
 import QuickView from '../components/QuickView'
 
-const categories = ['ALL', 'TOPS', 'ACCESSORIES']
+const categories = TAB_CATEGORIES
 const sortOptions = ['Default', 'Price: Low to High', 'Price: High to Low', 'Newest']
 
 const ICON_VISIBLE = 'opacity-100 translate-x-0'
@@ -21,7 +22,14 @@ function Shop() {
   const [products, setProducts] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
-  const [activeCategory, setActiveCategory] = useState('ALL')
+
+  // Active category lives in the URL (?category=HOODIES) so footer links and the back button work
+  const [searchParams, setSearchParams] = useSearchParams()
+  const urlCategory = searchParams.get('category')?.toUpperCase()
+  const activeCategory = categories.includes(urlCategory) ? urlCategory : 'ALL'
+  const setActiveCategory = (cat) =>
+    setSearchParams(cat === 'ALL' ? {} : { category: cat })
+
   const [activeSort, setActiveSort] = useState('Default')
   const [hoveredId, setHoveredId] = useState(null)
   const [showFilters, setShowFilters] = useState(false)
@@ -48,6 +56,7 @@ function Shop() {
     const loadProducts = async () => {
       try {
         setLoading(true)
+        setError(null)
         setVisibleCount(PAGE_SIZE)
         const data = await fetchProducts({
           category: activeCategory,
@@ -126,7 +135,7 @@ function Shop() {
     <div className="bg-black min-h-screen flex flex-col">
       <SEO
         title="Shop The Collection"
-        description="Browse the full Hotshot Luxury collection. Tops, accessories and limited edition drops."
+        description="Browse the full Hotshot Luxury collection. Tops, hoodies, jackets, jeans and tracks."
         url="/shop"
       />
       <Navbar />
@@ -162,7 +171,7 @@ function Shop() {
               <button
                 key={cat}
                 onClick={() => setActiveCategory(cat)}
-                className={`px-6 py-2 text-xs tracking-widest rounded-lg uppercase border transition-all duration-300 ${
+                className={`px-4 sm:px-6 py-2 text-xs tracking-widest rounded-lg uppercase border transition-all duration-300 ${
                   activeCategory === cat
                     ? 'bg-red-500 border-red-500 text-white'
                     : 'border-zinc-700 text-zinc-400 hover:border-white hover:text-white'

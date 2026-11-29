@@ -59,7 +59,10 @@ function Footer() {
                 { name: 'All Products', path: '/shop' },
                 { name: 'New Arrivals', path: '/shop' },
                 { name: 'Exclusive Drops', path: '/shop' },
-                { name: 'Accessories', path: '/shop' },
+                { name: 'Hoodies', path: '/shop?category=HOODIES' },
+                { name: 'Jackets', path: '/shop?category=JACKETS' },
+                { name: 'Jeans', path: '/shop?category=JEANS' },
+                { name: 'Tracks', path: '/shop?category=TRACKS' },
               ].map((item) => (
                 <li key={item.name}>
                   <Link to={item.path} className="text-zinc-500 text-xs tracking-wider hover:text-red-500 transition-colors duration-300">

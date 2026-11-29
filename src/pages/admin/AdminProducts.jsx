@@ -9,6 +9,7 @@ import {
   deleteProduct,
   setProductHidden,
 } from '../../api/adminApi'
+import { CATEGORIES, getSizesForCategory } from '../../constants/categories'
 
 const emptyForm = {
   name: '', price: '', description: '', image: '',
@@ -95,6 +96,16 @@ function AdminProducts() {
       console.error(err)
       setPageError(err.message)
     }
+  }
+
+  // When the category changes, drop any selected sizes that don't exist in the new category
+  const handleCategoryChange = (category) => {
+    const allowed = getSizesForCategory(category)
+    const kept = form.sizes
+      .split(',')
+      .map((s) => s.trim())
+      .filter((s) => allowed.includes(s))
+    setForm({ ...form, category, sizes: kept.join(', ') })
   }
 
   const handleToggleHidden = async (product) => {
@@ -213,9 +224,13 @@ function AdminProducts() {
                   </div>
                   <div>
                     <label className="text-zinc-500 text-xs tracking-widest uppercase mb-2 block">Category</label>
-                    <select value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} className={inputClass}>
-                      <option value="TOPS">TOPS</option>
-                      <option value="ACCESSORIES">ACCESSORIES</option>
+                    <select value={form.category} onChange={(e) => handleCategoryChange(e.target.value)} className={inputClass}>
+                      {!CATEGORIES.includes(form.category) && (
+                        <option value={form.category}>{form.category} (old)</option>
+                      )}
+                      {CATEGORIES.map((cat) => (
+                        <option key={cat} value={cat}>{cat}</option>
+                      ))}
                     </select>
                   </div>
                   <div>
@@ -229,7 +244,7 @@ function AdminProducts() {
                   <div>
                     <label className="text-zinc-500 text-xs tracking-widest uppercase mb-3 block">Sizes</label>
                     <div className="flex items-center gap-2 flex-wrap">
-                      {['XS', 'S', 'M', 'L', 'XL', 'XXL'].map((size) => (
+                      {getSizesForCategory(form.category).map((size) => (
                         <button
                           key={size}
                           type="button"

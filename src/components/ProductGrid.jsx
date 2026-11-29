@@ -5,9 +5,10 @@ import useCartStore from '../store/cartStore'
 import useAuthStore from '../store/authStore'
 import useWishlistStore from '../store/wishlistStore'
 import { fetchProducts } from '../api/productApi'
+import { TAB_CATEGORIES } from '../constants/categories'
 import QuickView from './QuickView'
 
-const tabs = ['ALL', 'TOPS', 'ACCESSORIES']
+const tabs = TAB_CATEGORIES
 const ICON_VISIBLE = 'opacity-100 translate-x-0'
 const ICON_HIDDEN = 'opacity-0 translate-x-4'
 
@@ -102,7 +103,7 @@ function ProductGrid({ limit = null }) {
             <button
               key={tab}
               onClick={() => setActiveTab(tab)}
-              className={`px-8 py-3 text-xs tracking-widest uppercase border rounded-lg transition-all duration-300 ${
+              className={`px-5 sm:px-8 py-3 text-xs tracking-widest uppercase border rounded-lg transition-all duration-300 ${
                 activeTab === tab
                   ? 'bg-red-500 border-red-500 text-white'
                   : 'border-zinc-700 text-zinc-400 hover:border-white hover:text-white'
