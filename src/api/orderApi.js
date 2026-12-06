@@ -13,13 +13,15 @@ export const createOrder = async (orderData, token = null) => {
   return data
 }
 
-export const verifyPayment = async (orderId, transactionId, token = null) => {
+// Server checks the payment with Korapay using the reference saved on the order.
+// Returns { success: true } when paid, or { pending: true } (HTTP 202) if not confirmed yet.
+export const verifyPayment = async (orderId, token = null) => {
   const headers = { 'Content-Type': 'application/json' }
   if (token) headers['Authorization'] = `Bearer ${token}`
   const res = await fetch(`${API_URL}/api/orders/${orderId}/verify-payment`, {
     method: 'POST',
     headers,
-    body: JSON.stringify({ transactionId }),
+    body: JSON.stringify({}),
   })
   const data = await res.json()
   if (!res.ok) throw new Error(data.message || 'Payment verification failed')

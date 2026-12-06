@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, useRef } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import Navbar from '../components/Navbar'
 import Footer from '../components/Footer'
@@ -23,6 +23,9 @@ function Checkout() {
   const [placing, setPlacing] = useState(false)
   const [serverError, setServerError] = useState('')
 
+  // Set once Korapay reports success/failure, so onClose doesn't override it
+  const settledRef = useRef(false)
+
   const handleChange = (e) => {
     setForm({ ...form, [e.target.name]: e.target.value })
     setErrors({ ...errors, [e.target.name]: '' })
@@ -42,83 +45,75 @@ function Checkout() {
     return newErrors
   }
 
-  const handleFlutterwavePayment = (order) => {
-    if (!window.FlutterwaveCheckout) {
+  // Asks the server (which asks Korapay) whether the order is paid.
+  // Retries briefly in case Korapay hasn't finalised yet; the webhook finishes the job if still pending.
+  const confirmPayment = async (orderId) => {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const result = await verifyPayment(orderId, user?.token)
+      if (result.success) return 'paid'
+      await new Promise((resolve) => setTimeout(resolve, 2000))
+    }
+    return 'pending'
+  }
+
+  const handleKorapayPayment = (order) => {
+    if (!window.Korapay) {
       setServerError('Payment system not loaded. Please refresh the page and try again.')
       setPlacing(false)
       return
     }
 
-    const txRef = `HSL-${Date.now()}`
+    settledRef.current = false
 
-    fetch(`${import.meta.env.VITE_API_URL}/api/orders/${order._id}/save-ref`, {
-      method: 'PUT',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(user?.token ? { Authorization: `Bearer ${user.token}` } : {}),
-      },
-      body: JSON.stringify({ txRef }),
-    })
-
-    window.FlutterwaveCheckout({
-      public_key: import.meta.env.VITE_FLW_PUBLIC_KEY,
-      tx_ref: txRef,
-      amount: getTotalPrice(),
+    window.Korapay.initialize({
+      key: import.meta.env.VITE_KORAPAY_PUBLIC_KEY,
+      reference: order.paymentRef,   // generated and stored by the server
+      amount: order.totalPrice,      // the server's total, not the browser's
       currency: 'NGN',
-      payment_options: 'card,banktransfer,ussd,account',
+      channels: ['card', 'bank_transfer'],
       customer: {
-        email: form.email,
-        phone_number: form.phone,
         name: `${form.firstName} ${form.lastName}`,
+        email: form.email,
       },
-      customizations: {
-        title: 'Hotshot Luxury',
-        description: 'Payment for your order',
-      },
-      callback: async (response) => {
-        if (
-          response.status === 'successful' ||
-          response.status === 'completed'
-        ) {
-          try {
-            setPlacing(true)
-            await verifyPayment(order._id, response.transaction_id, user?.token)
-            clearCart()
-            navigate(`/order-confirmation/${order._id}`)
-          } catch {
-            clearCart()
-            navigate(`/order-confirmation/${order._id}`)
-          }
-        } else if (response.status === 'pending') {
+      narration: 'Payment for your Hotshot Luxury order',
+      notification_url: `${import.meta.env.VITE_API_URL}/api/orders/webhook`,
+      metadata: { orderId: String(order._id) },
+
+      onSuccess: async () => {
+        settledRef.current = true
+        setPlacing(true)
+        try {
+          await confirmPayment(order._id)
           clearCart()
           navigate(`/order-confirmation/${order._id}`)
-        } else {
-          setServerError('Payment not completed. Your order ID: ' + order._id)
+        } catch {
+          setServerError(
+            `We couldn't confirm your payment yet. Please don't pay again. Check "Track Order" with your order ID: ${order._id}`
+          )
           setPlacing(false)
         }
       },
-      onclose: async () => {
+
+      onFailed: () => {
+        settledRef.current = true
+        setServerError('Payment failed. Please try again. Your order ID: ' + order._id)
+        setPlacing(false)
+      },
+
+      onClose: async () => {
+        if (settledRef.current) return
         try {
-          const orderCheck = await fetch(
-            `${import.meta.env.VITE_API_URL}/api/orders/${order._id}`,
-            {
-              headers: user?.token
-                ? { Authorization: `Bearer ${user.token}` }
-                : {},
-            }
-          )
-          const orderData = await orderCheck.json()
-          if (orderData.paymentStatus === 'paid' || orderData.status === 'confirmed') {
+          const result = await verifyPayment(order._id, user?.token)
+          if (result.success) {
             clearCart()
             navigate(`/order-confirmation/${order._id}`)
-          } else {
-            setServerError('Payment window closed. Your order ID is: ' + order._id)
-            setPlacing(false)
+            return
           }
         } catch {
-          setServerError('Payment window closed. Your order ID is: ' + order._id)
-          setPlacing(false)
+          // not paid — fall through to the message below
         }
+        setServerError('Payment window closed. Your order ID is: ' + order._id)
+        setPlacing(false)
       },
     })
   }
@@ -140,11 +135,10 @@ function Checkout() {
     setServerError('')
 
     try {
+      // Prices and total are NOT sent. The server calculates them from the database.
       const orderData = {
         items: items.map((item) => ({
           name: item.name,
-          price: item.price,
-          image: item.image,
           size: item.size,
           quantity: item.quantity,
           product: item._id,
@@ -161,14 +155,13 @@ function Checkout() {
           country: form.country,
         },
         paymentMethod: 'card',
-        totalPrice: getTotalPrice(),
       }
 
       const order = await createOrder(orderData, user?.token)
       setPlacing(false)
-      handleFlutterwavePayment(order)
-    } catch {
-      setServerError('Unable to place order. Please try again.')
+      handleKorapayPayment(order)
+    } catch (err) {
+      setServerError(err.message || 'Unable to place order. Please try again.')
       setPlacing(false)
     }
   }
@@ -270,11 +263,11 @@ function Checkout() {
               </div>
               <div className="bg-zinc-950 border rounded-lg border-zinc-800 p-6">
                 <p className="text-zinc-400 text-xs tracking-wider leading-relaxed">
-                  You will be redirected to Flutterwave's secure payment page. We accept cards, bank transfers and USSD.
+                  A secure Korapay payment window will open on this page. We accept cards and bank transfers.
                 </p>
                 <div className="flex items-center gap-2 mt-4">
                   <div className="w-2 h-2 bg-green-500 rounded-full" />
-                  <p className="text-green-500 text-xs tracking-wider">Secured by Flutterwave</p>
+                  <p className="text-green-500 text-xs tracking-wider">Secured by Korapay</p>
                 </div>
               </div>
             </div>
@@ -335,11 +328,11 @@ function Checkout() {
                     : 'bg-red-500 text-white hover:bg-red-600'
                 }`}
               >
-                {placing ? 'Processing...' : 'Pay with Flutterwave'}
+                {placing ? 'Processing...' : 'Pay with Korapay'}
               </button>
 
               <p className="text-zinc-600 text-xs tracking-wider text-center mt-4">
-                🔒 Secured by Flutterwave
+                🔒 Secured by Korapay
               </p>
             </div>
           </div>
