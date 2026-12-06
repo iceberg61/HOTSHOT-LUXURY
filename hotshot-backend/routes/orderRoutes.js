@@ -9,8 +9,6 @@ import {
   updateOrderStatus,
   updatePaymentStatus,
   verifyPayment,
-  flutterwaveWebhook,
-  saveTxRef,
 } from '../controllers/orderController.js'
 import { protect, admin } from '../middleware/authMiddleware.js'
 
@@ -33,7 +31,6 @@ const optionalAuth = async (req, res, next) => {
   next()
 }
 
-router.post('/webhook', flutterwaveWebhook)
 router.post('/', optionalAuth, createOrder)
 router.get('/myorders', protect, getMyOrders)
 
@@ -73,7 +70,6 @@ router.get('/', protect, admin, getAllOrders)
 router.get('/:id', optionalAuth, getOrderById)
 router.put('/:id/status', protect, admin, updateOrderStatus)
 router.put('/:id/pay', protect, admin, updatePaymentStatus)
-router.put('/:id/save-ref', optionalAuth, saveTxRef)
 router.post('/:id/verify-payment', optionalAuth, verifyPayment)
 
 export default router

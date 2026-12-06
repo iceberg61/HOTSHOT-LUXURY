@@ -17,6 +17,7 @@ import contactRoutes from './routes/contactRoutes.js'
 import uploadRoutes from './routes/uploadRoutes.js'
 import reviewRoutes from './routes/reviewRoutes.js'
 import wishlistRoutes from './routes/wishlistRoutes.js'
+import { korapayWebhook } from './controllers/orderController.js'
 
 
 
@@ -92,6 +93,7 @@ const orderLimiter = rateLimit({
 // ── Routes ────────────────────────────────────────
 app.use('/api/auth',  authRoutes)
 app.use('/api/products', apiLimiter, productRoutes)
+app.post('/api/orders/webhook', korapayWebhook)
 app.use('/api/orders', orderLimiter, orderRoutes)
 app.use('/api/contact', contactRoutes)
 app.use('/api/upload', uploadRoutes)

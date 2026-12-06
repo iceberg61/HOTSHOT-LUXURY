@@ -25,7 +25,8 @@ const orderSchema = new mongoose.Schema({
   },
   paymentMethod: { type: String, required: true, enum: ['card', 'transfer'] },
   paymentStatus: { type: String, default: 'pending', enum: ['pending', 'paid', 'failed'] },
-  flutterwaveRef: { type: String },
+  paymentRef: { type: String, index: true },
+  flutterwaveRef: { type: String }, // kept so old Flutterwave orders stay valid
   totalPrice: { type: Number, required: true },
   status: {
     type: String,

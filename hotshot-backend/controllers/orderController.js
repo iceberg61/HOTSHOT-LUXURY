@@ -1,7 +1,14 @@
+import crypto from 'crypto'
+import { Buffer } from 'node:buffer'
+import mongoose from 'mongoose'
+import process from 'process'
 import Order from '../models/Order.js'
 import Product from '../models/Product.js'
-import process from 'process'
 import { sendOrderConfirmationEmail } from '../utils/emailService.js'
+
+// Read at call time (dotenv has not run yet when this module is first imported)
+const korapayApiUrl = () =>
+  process.env.KORAPAY_API_URL || 'https://api.korapay.com/merchant/api/v1'
 
 // Helper to deduct stock after confirmed payment
 const deductStock = async (items) => {
@@ -14,32 +21,160 @@ const deductStock = async (items) => {
   }
 }
 
+// Atomically flips an order to paid. Only the call that actually flips it
+// deducts stock and sends the confirmation email, so verify + webhook
+// arriving together can't double-deduct or double-send.
+const markOrderPaid = async (orderId) => {
+  const order = await Order.findOneAndUpdate(
+    { _id: orderId, paymentStatus: { $ne: 'paid' } },
+    { $set: { paymentStatus: 'paid', status: 'confirmed' } },
+    { new: true }
+  )
+
+  if (order) {
+    await deductStock(order.items)
+
+    // An email failure must never undo or block a confirmed payment
+    try {
+      await sendOrderConfirmationEmail(order)
+    } catch (err) {
+      console.error('Order email error:', err)
+    }
+  }
+
+  return order
+}
+
+// Ask Korapay for the real status of a charge (server-side, secret key)
+const fetchKorapayCharge = async (reference) => {
+  const res = await fetch(
+    `${korapayApiUrl()}/charges/${encodeURIComponent(reference)}`,
+    { headers: { Authorization: `Bearer ${process.env.KORAPAY_SECRET_KEY}` } }
+  )
+  const body = await res.json().catch(() => null)
+  return { ok: res.ok, body }
+}
+
+// Single code path used by both verifyPayment and the webhook.
+// Returns 'paid' | 'failed' | 'pending'
+const settleOrder = async (order) => {
+  if (order.paymentStatus === 'paid') return 'paid'
+  if (!order.paymentRef) return 'pending'
+
+  const { ok, body } = await fetchKorapayCharge(order.paymentRef)
+  const apiOk = ok && (body?.status === true || body?.status === 'true')
+  const charge = body?.data
+
+  // Couldn't confirm either way (unknown reference, abandoned checkout, API error)
+  if (!apiOk || !charge) return 'pending'
+
+  const chargeStatus = String(charge.status).toLowerCase()
+
+  if (chargeStatus === 'success') {
+    const paidAmount = Number(charge.amount_paid ?? charge.amount)
+    const currencyOk = !charge.currency || charge.currency === 'NGN'
+
+    if (paidAmount >= order.totalPrice && currencyOk) {
+      await markOrderPaid(order._id)
+      return 'paid'
+    }
+
+    console.error(
+      `Korapay amount/currency mismatch for order ${order._id}: expected ${order.totalPrice} NGN, got`,
+      charge.amount_paid ?? charge.amount, charge.currency
+    )
+    return 'pending'
+  }
+
+  if (chargeStatus === 'failed') {
+    await Order.updateOne(
+      { _id: order._id, paymentStatus: 'pending' },
+      { $set: { paymentStatus: 'failed' } }
+    )
+    return 'failed'
+  }
+
+  return 'pending' // processing / still waiting
+}
+
 // @desc    Create order
 // @route   POST /api/orders
 // @access  Public (guest checkout allowed)
 const createOrder = async (req, res) => {
-  const { items, shippingAddress, paymentMethod, totalPrice } = req.body
+  const { items, shippingAddress, paymentMethod } = req.body
 
-  if (!items || items.length === 0) {
+  if (!Array.isArray(items) || items.length === 0) {
     res.status(400).json({ message: 'No order items' })
     return
   }
 
+  // Total quantity requested per product (same product can appear in several sizes)
+  const requestedByProduct = {}
+  for (const item of items) {
+    const key = String(item.product)
+    requestedByProduct[key] = (requestedByProduct[key] || 0) + Number(item.quantity)
+  }
+
+  // Build items from the DATABASE, never from client-sent prices
+  const orderItems = []
+  let totalPrice = 0
+
+  for (const item of items) {
+    const quantity = Number(item.quantity)
+    if (!Number.isInteger(quantity) || quantity < 1) {
+      res.status(400).json({ message: 'Invalid item quantity' })
+      return
+    }
+    if (!mongoose.isValidObjectId(item.product)) {
+      res.status(400).json({ message: 'Invalid product in cart' })
+      return
+    }
+
+    const product = await Product.findById(item.product)
+
+    if (!product || product.isHidden) {
+      res.status(400).json({ message: `${item.name || 'An item'} is no longer available` })
+      return
+    }
+    if (!product.inStock || product.countInStock < requestedByProduct[String(product._id)]) {
+      res.status(400).json({
+        message: product.countInStock > 0 && product.inStock
+          ? `Only ${product.countInStock} of ${product.name} left in stock`
+          : `${product.name} is out of stock`,
+      })
+      return
+    }
+    if (product.sizes?.length > 0 && !product.sizes.includes(item.size)) {
+      res.status(400).json({ message: `Invalid size for ${product.name}` })
+      return
+    }
+
+    orderItems.push({
+      name: product.name,
+      price: product.price,
+      image: product.image,
+      size: item.size,
+      quantity,
+      product: product._id,
+    })
+    totalPrice += product.price * quantity
+  }
+
+  // Server-generated, unique payment reference
+  const paymentRef = `HSL-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`
+
   const order = await Order.create({
     user: req.user ? req.user._id : null,
-    items,
+    items: orderItems,
     shippingAddress,
     paymentMethod,
     totalPrice,
+    paymentRef,
     paymentStatus: 'pending',
   })
 
-  try {
-    await sendOrderConfirmationEmail(order)
-  } catch (err) {
-    console.error('Order email error:', err)
-  }
-
+  // No email here. The confirmation email is sent only after payment is confirmed
+  // (see markOrderPaid).
   res.status(201).json(order)
 }
 
@@ -99,7 +234,7 @@ const updatePaymentStatus = async (req, res) => {
 
   if (order) {
     order.paymentStatus = req.body.paymentStatus || order.paymentStatus
-    order.flutterwaveRef = req.body.flutterwaveRef || order.flutterwaveRef
+    order.paymentRef = req.body.paymentRef || order.paymentRef
     const updatedOrder = await order.save()
     res.json(updatedOrder)
   } else {
@@ -108,11 +243,10 @@ const updatePaymentStatus = async (req, res) => {
   }
 }
 
-// @desc    Verify Flutterwave payment
+// @desc    Verify Korapay payment (uses the reference stored on the order, not client input)
 // @route   POST /api/orders/:id/verify-payment
-// @access  Private
+// @access  Public (optional auth)
 const verifyPayment = async (req, res) => {
-  const { transactionId } = req.body
   const order = await Order.findById(req.params.id)
 
   if (!order) {
@@ -121,36 +255,14 @@ const verifyPayment = async (req, res) => {
   }
 
   try {
-    const response = await fetch(
-      `https://api.flutterwave.com/v3/transactions/${transactionId}/verify`,
-      {
-        headers: {
-          Authorization: `Bearer ${process.env.FLUTTERWAVE_SECRET_KEY}`,
-        },
-      }
-    )
+    const state = await settleOrder(order)
 
-    const data = await response.json()
-
-    const isSuccess =
-      data.status === 'success' &&
-      (data.data?.status === 'successful' || data.data?.status === 'completed') &&
-      data.data?.amount >= order.totalPrice &&
-      data.data?.currency === 'NGN'
-
-    if (isSuccess) {
-      if (order.paymentStatus !== 'paid') {
-        await deductStock(order.items)
-      }
-      order.paymentStatus = 'paid'
-      order.flutterwaveRef = transactionId
-      order.status = 'confirmed'
-      await order.save()
-      res.json({ success: true, order })
+    if (state === 'paid') {
+      res.json({ success: true, status: 'paid' })
+    } else if (state === 'failed') {
+      res.status(400).json({ message: 'Payment was not successful' })
     } else {
-      order.paymentStatus = 'failed'
-      await order.save()
-      res.status(400).json({ message: 'Payment verification failed' })
+      res.status(202).json({ success: false, pending: true, message: 'Payment not confirmed yet' })
     }
   } catch (err) {
     console.error('Verify payment exception:', err)
@@ -158,56 +270,63 @@ const verifyPayment = async (req, res) => {
   }
 }
 
-// @desc    Flutterwave webhook
+// @desc    Korapay webhook
 // @route   POST /api/orders/webhook
-// @access  Public (Flutterwave calls this)
-const flutterwaveWebhook = async (req, res) => {
-  const secretHash = process.env.FLUTTERWAVE_WEBHOOK_SECRET
-  const signature = req.headers['verif-hash']
+// @access  Public (Korapay calls this — protected by signature check)
+const korapayWebhook = async (req, res) => {
+  const secret = process.env.KORAPAY_SECRET_KEY
+  const signature = req.headers['x-korapay-signature']
+  const data = req.body?.data
 
-  if (signature !== secretHash) {
+  if (!secret || !signature || !data) {
+    res.status(401).json({ message: 'Invalid request' })
+    return
+  }
+
+  // Signature = HMAC SHA256 of ONLY the `data` object, signed with the secret key
+  const expected = crypto
+    .createHmac('sha256', secret)
+    .update(JSON.stringify(data))
+    .digest('hex')
+
+  const expectedBuf = Buffer.from(expected)
+  const receivedBuf = Buffer.from(String(signature))
+
+  if (
+    expectedBuf.length !== receivedBuf.length ||
+    !crypto.timingSafeEqual(expectedBuf, receivedBuf)
+  ) {
+    console.warn('Korapay webhook: invalid signature')
     res.status(401).json({ message: 'Invalid signature' })
     return
   }
 
-  const payload = req.body
-  const { status, txRef, id: txId } = payload
+  const event = req.body.event
+  const reference = data.payment_reference || data.reference
+  console.log('Korapay webhook received:', event, reference)
 
-  if (status === 'successful') {
-    try {
-      const order = await Order.findOne({
-        flutterwaveRef: txRef,
-        paymentStatus: { $in: ['pending', 'failed'] },
-      })
+  try {
+    if (reference && (event === 'charge.success' || event === 'charge.failed')) {
+      const order = await Order.findOne({ paymentRef: String(reference) })
 
       if (order) {
-        if (order.paymentStatus !== 'paid') {
-          await deductStock(order.items)
+        if (event === 'charge.success') {
+          // Re-checks with Korapay's API before marking paid
+          await settleOrder(order)
+        } else {
+          await Order.updateOne(
+            { _id: order._id, paymentStatus: 'pending' },
+            { $set: { paymentStatus: 'failed' } }
+          )
         }
-        order.paymentStatus = 'paid'
-        order.flutterwaveRef = String(txId)
-        order.status = 'confirmed'
-        await order.save()
       }
-    } catch (err) {
-      console.error('Webhook order update error:', err)
     }
-  }
 
-  res.status(200).json({ received: true })
-}
-
-// @desc    Save flutterwave txRef to order
-// @route   PUT /api/orders/:id/save-ref
-// @access  Public
-const saveTxRef = async (req, res) => {
-  const order = await Order.findById(req.params.id)
-  if (order) {
-    order.flutterwaveRef = req.body.txRef
-    await order.save()
-    res.json({ success: true })
-  } else {
-    res.status(404).json({ message: 'Order not found' })
+    res.status(200).json({ received: true })
+  } catch (err) {
+    console.error('Korapay webhook processing error:', err)
+    // Non-200 makes Korapay retry for up to 72 hours
+    res.status(500).json({ message: 'Webhook processing error' })
   }
 }
 
@@ -219,6 +338,5 @@ export {
   updateOrderStatus,
   updatePaymentStatus,
   verifyPayment,
-  flutterwaveWebhook,
-  saveTxRef,
+  korapayWebhook,
 }
