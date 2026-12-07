@@ -1,6 +1,9 @@
 import { Helmet } from 'react-helmet-async'
+import useThemeStore from '../store/themeStore'
 
 function SEO({ title, description, image, url }) {
+  const theme = useThemeStore((state) => state.theme)
+
   const siteName = 'Hotshot Luxury'
   const defaultDescription = 'Where high-octane attitude meets timeless luxury. Shop limited drops and exclusive streetwear.'
   const defaultImage = '/images/hero-bg.jpg'
@@ -15,7 +18,7 @@ function SEO({ title, description, image, url }) {
     <Helmet>
       <title>{fullTitle}</title>
       <meta name="description" content={metaDescription} />
-      <meta name="theme-color" content="#000000" />
+      <meta name="theme-color" content={theme === 'light' ? '#ffffff' : '#000000'} />
 
       {/* Open Graph */}
       <meta property="og:title" content={fullTitle} />

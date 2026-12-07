@@ -10,7 +10,7 @@ function Hero() {
   }, [])
 
   return (
-    <section className="relative min-h-screen bg-black flex items-center overflow-hidden">
+    <section className="keep-dark relative min-h-screen bg-black flex items-center overflow-hidden">
 
       {/* Background Image */}
       <div className="absolute inset-0 z-0">

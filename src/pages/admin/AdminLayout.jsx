@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import useAuthStore from '../../store/authStore'
+import ThemeToggle from '../../components/ThemeToggle'
 import { LayoutDashboard, ShoppingBag, Package, Users, MessageSquare, Star, LogOut, Menu, X } from 'lucide-react'
 
 const navLinks = [
@@ -110,12 +111,15 @@ function AdminLayout({ children }) {
           <p className="text-zinc-400 text-xs tracking-widest uppercase">
             {navLinks.find((l) => l.path === location.pathname)?.name || 'Admin'}
           </p>
-          <Link
-            to="/"
-            className="text-zinc-600 text-xs tracking-wider hover:text-red-500 transition-colors"
-          >
-            View Store →
-          </Link>
+          <div className="flex items-center gap-4">
+            <ThemeToggle />
+            <Link
+              to="/"
+              className="text-zinc-600 text-xs tracking-wider hover:text-red-500 transition-colors"
+            >
+              View Store →
+            </Link>
+          </div>
         </div>
 
         {/* Page Content */}

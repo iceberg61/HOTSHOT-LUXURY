@@ -5,6 +5,7 @@ import useCartStore from '../store/cartStore'
 import CartDrawer from './CartDrawer'
 import useAuthStore from '../store/authStore'
 import SearchModal from './SearchModal'
+import ThemeToggle from './ThemeToggle'
 
 const links = [
   { name: 'COLLECTION', path: '/shop' },
@@ -73,6 +74,7 @@ function Navbar() {
 
           {/* Icons */}
           <div className="flex items-center gap-4 sm:gap-6">
+            <ThemeToggle />
             <button onClick={() => setSearchOpen(true)}>
               <Search className="text-zinc-400 hover:text-white cursor-pointer transition-colors hidden sm:block" size={18} />
             </button>

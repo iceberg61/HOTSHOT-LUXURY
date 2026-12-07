@@ -9,3 +9,59 @@ html, body {
     transform: translateX(1rem);
   }
 }
+
+@layer base {
+  /* Page background follows the theme (also avoids a white flash on overscroll) */
+  body {
+    background-color: var(--color-black);
+  }
+}
+
+/* ───────────────────────────────────────────────
+   LIGHT MODE
+   Remaps the palette the site already uses. Dark mode is untouched.
+   ─────────────────────────────────────────────── */
+html.light {
+  color-scheme: light;
+
+  --color-black: #ffffff;   /* page / navbar backgrounds */
+  --color-white: #09090b;   /* headings + main text */
+
+  --color-zinc-50: #09090b;
+  --color-zinc-100: #18181b;
+  --color-zinc-200: #27272a;
+  --color-zinc-300: #3f3f46;
+  --color-zinc-400: #52525b;
+  --color-zinc-500: #71717a;
+  --color-zinc-600: #8e8e99;
+  --color-zinc-700: #d4d4d8;
+  --color-zinc-800: #e4e4e7; /* borders */
+  --color-zinc-900: #efeff1; /* inputs / subtle surfaces */
+  --color-zinc-950: #f7f7f8; /* cards / drawers / footer */
+}
+
+/* Add class "keep-dark" to any section that should stay dark in light mode */
+html.light .keep-dark {
+  --color-black: #000000;
+  --color-white: #ffffff;
+  --color-zinc-50: oklch(0.985 0 0);
+  --color-zinc-100: oklch(0.967 0.001 286.375);
+  --color-zinc-200: oklch(0.92 0.004 286.32);
+  --color-zinc-300: oklch(0.871 0.006 286.286);
+  --color-zinc-400: oklch(0.705 0.015 286.067);
+  --color-zinc-500: oklch(0.552 0.016 285.938);
+  --color-zinc-600: oklch(0.442 0.017 285.786);
+  --color-zinc-700: oklch(0.37 0.013 285.805);
+  --color-zinc-800: oklch(0.274 0.006 286.033);
+  --color-zinc-900: oklch(0.21 0.006 285.885);
+  --color-zinc-950: oklch(0.141 0.005 285.823);
+}
+
+/* Text on red/green buttons and badges stays white in light mode.
+   (Big red <section>s, like the VIP signup banner, are excluded on purpose.) */
+html.light :is(.bg-red-500, .bg-red-600, .bg-green-600):not(section),
+html.light :is(.bg-red-500, .bg-red-600, .bg-green-600):not(section) *,
+html.light :is(.hover\:bg-red-500, .hover\:bg-red-600):hover,
+html.light :is(.hover\:bg-red-500, .hover\:bg-red-600):hover * {
+  color: #ffffff;
+}
